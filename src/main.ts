@@ -1,6 +1,7 @@
 import { MarkdownView, Notice, Plugin, TFolder, type TFile } from "obsidian";
 import type { Anchor } from "./anchor.ts";
 import { editorMarks } from "./marks.ts";
+import { selectionButton } from "./selection-button.ts";
 import { capture } from "./selection.ts";
 import { AnnotationStore, Conflict, InvalidData, type Annotation, type Reply } from "./store.ts";
 import { AnnotationPanel, PANEL } from "./panel.ts";
@@ -51,6 +52,7 @@ export default class AnnotationPlugin extends Plugin {
     const { workspace, vault } = this.app;
     this.registerView(PANEL, leaf => new AnnotationPanel(leaf, this));
     this.registerEditorExtension(this.marks.extension);
+    this.registerEditorExtension(selectionButton(view => void this.add(view)));
     this.addRibbonIcon("messages-square", "查看批注", () => void this.panel());
     this.addCommand({ id: "show", name: "查看批注", callback: () => this.panel() });
     this.addCommand({

@@ -26,6 +26,27 @@
   border-bottom: 2px dashed var(--text-warning, #cd8700);
 }
 
+body button.na-selection-add.cm-tooltip {
+  --icon-size: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 7px;
+  background: var(--background-primary);
+  color: var(--text-muted);
+  box-shadow: var(--shadow-s);
+  cursor: pointer;
+}
+
+body button.na-selection-add.cm-tooltip:hover {
+  background: var(--background-secondary);
+  color: var(--text-accent);
+}
+
 /* 侧栏 */
 .workspace-leaf-content .view-content.na-panel {
   --na-gold: #d99722;
