@@ -32,6 +32,7 @@ export class AnnotationPanel extends ItemView {
   private draft?: Draft;
   private relocation?: Relocation;
   private batch?: Map<string, Annotation>;
+  private pendingJump?: number;
   private input?: HTMLTextAreaElement;
   private readonly header = this.contentEl.createDiv("na-header");
   private readonly scroller = this.contentEl.createDiv("na-scroller");
@@ -49,9 +50,14 @@ export class AnnotationPanel extends ItemView {
   getIcon() { return "messages-square"; }
 
   async onOpen() {
+    const cancelJump = () => window.clearTimeout(this.pendingJump);
+    this.register(cancelJump);
+    this.registerDomEvent(this.contentEl.win, "pointerdown", cancelJump, true);
+    this.registerDomEvent(this.contentEl.win, "blur", cancelJump);
     this.contentEl.addClass("na-panel");
     // 只在当前批注输入框内抢先处理，避免编辑器的同名快捷键改动正文。
     this.registerDomEvent(this.contentEl.win, "keydown", event => {
+      cancelJump();
       if (event.target !== this.input || event.isComposing || event.altKey || event.shiftKey) return;
       const submit = (event.metaKey || event.ctrlKey) && event.key === "Enter";
       if (!submit && event.key !== "Escape") return;
@@ -364,9 +370,10 @@ export class AnnotationPanel extends ItemView {
         if (this.plugin.activeId === item.id) this.plugin.select();
       }
     });
+    const edit = () => this.compose(file, item.anchor, item);
     iconButton(row, "更多操作", "ellipsis", event => {
       const menu = new Menu();
-      menu.addItem(entry => entry.setTitle("编辑批注").setIcon("pencil").onClick(() => this.compose(file, item.anchor, item)));
+      menu.addItem(entry => entry.setTitle("编辑批注").setIcon("pencil").onClick(edit));
       menu.addItem(entry => entry.setTitle(RELOCATE).setIcon("link").onClick(() => this.rebind(file, item)));
       menu.addSeparator();
       menu.addItem(entry => entry.setTitle("删除批注").setIcon("trash-2").onClick(() => {
@@ -381,7 +388,8 @@ export class AnnotationPanel extends ItemView {
 
     const content = card.createDiv("na-content");
     content.createDiv({ cls: "na-quote", text: item.anchor.quote });
-    content.createDiv({ cls: "na-body", text: item.body });
+    const body = content.createDiv({ cls: "na-body", text: item.body });
+    body.ondblclick = edit;
     this.drawReplies(card, file, item);
     if (line === null) {
       const rebind = card.createEl("button", { cls: "na-rebind", text: RELOCATE });
@@ -391,13 +399,20 @@ export class AnnotationPanel extends ItemView {
     content.setAttribute("role", "button");
     content.setAttribute("aria-label", "跳到第 " + line + " 行，" + item.body);
     content.tabIndex = 0;
-    content.onclick = () => {
+    const navigate = () => {
+      if (!content.isConnected) return;
       const view = this.plugin.current();
       const selection = content.ownerDocument.getSelection();
       if (!view || view.file !== file || (selection && !selection.isCollapsed && content.contains(selection.anchorNode))) return;
       this.plugin.select(item.id);
       for (const [id, el] of this.cards) el.toggleClass("na-active", id === item.id);
       void jump(view, item).catch(() => new Notice("无法打开这段原文，请重试。"));
+    };
+    content.onclick = event => {
+      window.clearTimeout(this.pendingJump);
+      // 只为批注正文留出双击时间，摘录和键盘操作仍立即定位。
+      if (event.target !== body || event.detail === 0) navigate();
+      else if (event.detail === 1) this.pendingJump = window.setTimeout(navigate, 350);
     };
     content.onkeydown = event => {
       if (event.key === "Enter" || event.key === " ") {
@@ -415,9 +430,10 @@ export class AnnotationPanel extends ItemView {
         const row = entry.createDiv("na-row");
         row.createSpan({ cls: "na-date", text: dateFormat.format(reply.createdAt) +
           (reply.updatedAt > reply.createdAt ? " · 已编辑" : "") });
-        iconButton(row, "编辑回复", "pencil", () => this.beginDraft(file, {
+        const editReply = () => this.beginDraft(file, {
           original: item, anchor: item.anchor, reply: { editing: reply }, text: reply.body, busy: false,
-        }));
+        });
+        iconButton(row, "编辑回复", "pencil", editReply);
         iconButton(row, "删除回复", "trash-2", () => {
           new DeleteDialog(this.plugin, [item], async () => {
             if (file.path !== item.path || this.app.vault.getFileByPath(item.path) !== file) {
@@ -427,7 +443,7 @@ export class AnnotationPanel extends ItemView {
             await this.plugin.persist(this.plugin.store.reviseReply(item, reply, null));
           }, reply).open();
         });
-        entry.createDiv({ cls: "na-reply-body", text: reply.body });
+        entry.createDiv({ cls: "na-reply-body", text: reply.body }).ondblclick = editReply;
       }
     }
   }
