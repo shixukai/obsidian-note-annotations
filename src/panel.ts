@@ -6,6 +6,12 @@ import type { Draft } from "./main.ts";
 import type { Annotation } from "./store.ts";
 
 export const PANEL = "note-annotations-panel";
+const RELOCATE = "重新指定批注位置";
+interface Relocation {
+  item: Annotation;
+  busy: boolean;
+}
+
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
 });
@@ -24,6 +30,7 @@ export class AnnotationPanel extends ItemView {
   private mode?: string;
   private resolved = false;
   private draft?: Draft;
+  private relocation?: Relocation;
   private input?: HTMLTextAreaElement;
   private readonly header = this.contentEl.createDiv("na-header");
   private readonly scroller = this.contentEl.createDiv("na-scroller");
@@ -64,6 +71,7 @@ export class AnnotationPanel extends ItemView {
       this.resolved = false;
       this.scroller.scrollTop = 0;
     }
+    if (changed || draft) this.relocation = undefined;
     this.file = file;
     this.mode = view?.getMode();
     if (changed || this.draft !== draft) {
@@ -79,6 +87,10 @@ export class AnnotationPanel extends ItemView {
     this.list.empty();
     if (!file || !view) {
       this.emptyState("打开一篇 Markdown 笔记即可查看批注。");
+      return;
+    }
+    if (this.relocation) {
+      this.drawRelocation(file, this.relocation);
       return;
     }
     const visible = items.filter(item => item.resolved === this.resolved && item.id !== draft?.original?.id);
@@ -104,7 +116,8 @@ export class AnnotationPanel extends ItemView {
   private drawHeader(file: TFile | null, items: Annotation[]) {
     this.header.empty();
     const row = this.header.createDiv("na-row");
-    row.createEl("strong", { text: "批注", cls: "na-heading" });
+    row.createEl("strong", { text: this.relocation ? RELOCATE : "批注", cls: "na-heading" });
+    if (this.relocation) return;
     const add = row.createEl("button", { cls: "na-add" });
     setIcon(add.createSpan(), "plus");
     add.createSpan({ text: "新建批注" });
@@ -190,7 +203,7 @@ export class AnnotationPanel extends ItemView {
         body, resolved: false, createdAt: now, updatedAt: now,
       };
       const store = this.plugin.store;
-      const ok = await this.plugin.persist(draft.original ? store.revise(item, { body }) : store.add(item));
+      const ok = await this.plugin.persist(draft.original ? store.revise({ ...item, path: file.path }, { body }) : store.add(item));
       draft.busy = false;
       if (ok) {
         this.plugin.drafts.delete(file);
@@ -228,7 +241,7 @@ export class AnnotationPanel extends ItemView {
     iconButton(row, "更多操作", "ellipsis", event => {
       const menu = new Menu();
       menu.addItem(entry => entry.setTitle("编辑批注").setIcon("pencil").onClick(() => this.compose(file, item.anchor, item)));
-      menu.addItem(entry => entry.setTitle("关联所选文字").setIcon("link").onClick(() => this.rebind(item)));
+      menu.addItem(entry => entry.setTitle(RELOCATE).setIcon("link").onClick(() => this.rebind(file, item)));
       menu.addSeparator();
       menu.addItem(entry => entry.setTitle("删除批注").setIcon("trash-2").onClick(() => {
         new DeleteDialog(this.plugin, item).open();
@@ -240,8 +253,8 @@ export class AnnotationPanel extends ItemView {
     content.createDiv({ cls: "na-quote", text: item.anchor.quote });
     content.createDiv({ cls: "na-body", text: item.body });
     if (line === null) {
-      const rebind = card.createEl("button", { cls: "na-rebind", text: "关联所选文字" });
-      rebind.onclick = () => void this.rebind(item);
+      const rebind = card.createEl("button", { cls: "na-rebind", text: RELOCATE });
+      rebind.onclick = () => this.rebind(file, item);
       return;
     }
     content.setAttribute("role", "button");
@@ -263,14 +276,61 @@ export class AnnotationPanel extends ItemView {
     };
   }
 
-  private async rebind(item: Annotation) {
-    const view = this.plugin.current();
-    if (!view || view.file?.path !== item.path || view.getMode() !== "source") {
-      new Notice("请先在原笔记的编辑模式下选择文字。");
+  private rebind(file: TFile, item: Annotation) {
+    if (this.plugin.current()?.file !== file || file.path !== item.path) {
+      new Notice("请回到原笔记，再重新指定批注位置。");
       return;
     }
-    const anchor = capture(view.editor);
-    if (anchor && await this.plugin.persist(this.plugin.store.revise(item, { anchor }))) this.reveal(item);
+    if (this.plugin.drafts.has(file)) {
+      new Notice("请先保存或取消正在编辑的批注。");
+      return;
+    }
+    this.relocation = { item, busy: false };
+    this.sync(true);
+    this.scroller.scrollTop = 0;
+  }
+
+  private drawRelocation(file: TFile, state: Relocation) {
+    const { item } = state;
+    const block = this.list.createDiv("na-draft na-relocate");
+    block.createDiv({ cls: "na-quote", text: item.anchor.quote });
+    block.createDiv({ cls: "na-relocate-hint", attr: { role: "status" },
+      text: (this.mode === "preview" ? "请先切换到编辑模式。" : "") +
+        "在当前笔记中选中新的原文，再点「确认位置」。" });
+    const actions = block.createDiv("na-actions");
+    const cancel = actions.createEl("button", { text: "取消", cls: "na-cancel-position" });
+    const confirm = actions.createEl("button", { text: "确认位置", cls: "mod-cta na-confirm-position" });
+    cancel.disabled = state.busy;
+    confirm.disabled = state.busy || this.mode !== "source";
+    cancel.onclick = () => {
+      if (this.relocation !== state || state.busy) return;
+      this.relocation = undefined;
+      this.reveal(item);
+    };
+    confirm.onclick = async () => {
+      if (this.relocation !== state || state.busy) return;
+      const view = this.plugin.current();
+      if (view?.file !== file || file.path !== item.path || this.app.vault.getAbstractFileByPath(file.path) !== file) {
+        this.relocation = undefined;
+        this.sync(true);
+        new Notice("原笔记已切换或移动，未更改批注位置。");
+        return;
+      }
+      if (view.getMode() !== "source") {
+        this.sync(true);
+        return;
+      }
+      const anchor = capture(view.editor);
+      if (!anchor) return;
+      state.busy = cancel.disabled = confirm.disabled = true;
+      const ok = await this.plugin.persist(this.plugin.store.revise(item, { anchor }));
+      if (this.relocation !== state) return;
+      state.busy = false;
+      if (ok) {
+        this.relocation = undefined;
+        this.reveal(item);
+      } else this.sync(true);
+    };
   }
 }
 

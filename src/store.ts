@@ -10,11 +10,6 @@ export interface Annotation {
   updatedAt: number;
 }
 
-interface SavedData {
-  version: 1;
-  items: Annotation[];
-}
-
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -40,84 +35,169 @@ function validItem(item: unknown): item is Annotation {
 export class InvalidData extends Error {}
 export class Conflict extends Error {}
 
-function parseData(data: unknown, previouslyPopulated: boolean): Annotation[] {
-  if (data == null && !previouslyPopulated) return [];
-  if (!object(data) || data.version !== 1 || !Array.isArray(data.items) ||
-    !data.items.every(validItem) || new Set(data.items.map(item => item.id)).size !== data.items.length) {
-    throw new InvalidData();
-  }
-  return data.items;
+interface Files {
+  exists(path: string): Promise<boolean>;
+  read(path: string): Promise<string>;
+  create(path: string, text: string): Promise<unknown>;
+  process(path: string, update: (text: string) => string): Promise<string>;
+  rename(from: string, to: string): Promise<void>;
 }
 
-// 串行读写。失败会返回给发起操作的界面，后续操作仍可重试。
+export function sidecar(path: string) {
+  if (!/\.md$/i.test(path) || /[\\:\0]/.test(path) ||
+    path.split("/").some(part => !part || part.startsWith("."))) throw new InvalidData();
+  return path.slice(0, -3) + ".annotations.json";
+}
+
+function parse(raw: string, path?: string): Annotation[] {
+  let value: unknown;
+  try { value = JSON.parse(raw); } catch { throw new InvalidData(); }
+  if (!object(value) || value.version !== (path ? 2 : 1) || !Array.isArray(value.items)) throw new InvalidData();
+  const items = value.items.map((entry: unknown) => {
+    const item = path && object(entry) ? { ...entry, path } : entry;
+    if (!validItem(item)) throw new InvalidData();
+    return item;
+  });
+  if (new Set(items.map(item => item.id)).size !== items.length) throw new InvalidData();
+  return items;
+}
+
+// 路径由所在目录和文件名决定，两份文件一起复制后，副本只读写自身的批注。
+function encode(items: Annotation[]) {
+  return JSON.stringify({ version: 2, items: items.map(({path: _path, ...rest}) => rest) }, null, 2) + "\n";
+}
+
 export class AnnotationStore {
-  private items: Annotation[] = [];
+  private cache = new Map<string, Annotation[]>();
   private pending = Promise.resolve();
-  private readable = false;
-  private readonly load: () => Promise<unknown>;
-  private readonly save: (data: SavedData) => Promise<void>;
+  private readonly files: Files;
 
-  constructor(load: () => Promise<unknown>, save: (data: SavedData) => Promise<void>) {
-    this.load = load;
-    this.save = save;
-  }
+  constructor(files: Files) { this.files = files; }
 
-  forPath(path: string): Annotation[] {
-    return this.items.filter(item => item.path === path);
-  }
+  forPath(path: string) { return this.cache.get(path) ?? []; }
 
-  private run(action: () => Promise<void>) {
+  private run<T>(action: () => Promise<T>) {
     const result = this.pending.then(action);
-    this.pending = result.catch(() => undefined);
+    this.pending = result.then(() => undefined, () => undefined);
     return result;
   }
 
-  reload() {
-    return this.run(async () => {
-      this.readable = false;
-      this.items = parseData(await this.load(), this.items.length > 0);
-      this.readable = true;
-    });
+  private async read(path: string) {
+    const file = sidecar(path);
+    if (await this.files.exists(file)) return parse(await this.files.read(file), path);
+    if (this.forPath(path).length) throw new InvalidData();
+    return [];
   }
 
-  private change(transform: (items: Annotation[]) => Annotation[], affected?: (item: Annotation) => boolean) {
+  reload(path: string) {
+    return this.run(async () => { this.cache.set(path, await this.read(path)); });
+  }
+
+  private async write(path: string, transform: (items: Annotation[]) => Annotation[]) {
+    const file = sidecar(path);
+    if (!await this.files.exists(path)) throw new Conflict();
+    let next: Annotation[];
+    if (await this.files.exists(file)) {
+      const result = await this.files.process(file, raw => {
+        const current = parse(raw, path);
+        this.cache.set(path, current);
+        return encode(transform(current));
+      });
+      next = parse(result, path);
+    } else {
+      if (this.forPath(path).length) throw new InvalidData();
+      next = transform([]);
+      await this.files.create(file, encode(next));
+    }
+    this.cache.set(path, next);
+  }
+
+  migrate(legacy: string) {
     return this.run(async () => {
-      if (!this.readable) throw new Error("批注数据无法读取");
-      if (affected && !this.items.some(affected)) return;
-      // 同步工具可能已写入新数据，而 Obsidian 尚未通知插件。
-      this.items = parseData(await this.load(), this.items.length > 0);
-      const next = transform(this.items);
-      await this.save({ version: 1, items: next });
-      this.items = next;
+      if (!await this.files.exists(legacy)) return null;
+      const raw = await this.files.read(legacy);
+      const backup = legacy.replace(/data\.json$/, "data-v1.backup.json");
+      if (await this.files.exists(backup)) {
+        // 同步工具可能重新下载旧文件。不要恢复用户后来删除的批注。
+        if (await this.files.read(backup) === raw) return null;
+        throw new Conflict();
+      }
+      const items = parse(raw);
+      let missing = 0;
+      const groups = new Map<string, Annotation[]>();
+      for (const item of items) {
+        sidecar(item.path);
+        if (!groups.has(item.path)) groups.set(item.path, []);
+        groups.get(item.path)!.push(item);
+      }
+      for (const [path, incoming] of groups) {
+        if (!await this.files.exists(path)) {
+          missing += incoming.length;
+          continue;
+        }
+        const merge = (current: Annotation[]) => {
+          const seen = new Map(current.map(i => [i.id, i]));
+          const added = incoming.filter(item => {
+            const old = seen.get(item.id);
+            if (old && encode([item]) !== encode([old])) throw new Conflict();
+            return !old;
+          });
+          return added.length ? [...current, ...added] : current;
+        };
+        const before = await this.read(path);
+        if (merge(before) !== before) await this.write(path, merge);
+        const saved = await this.read(path);
+        if (merge(saved) !== saved) throw new InvalidData();
+        this.cache.set(path, saved);
+      }
+      if (await this.files.read(legacy) !== raw) throw new Conflict();
+      if (await this.files.exists(backup)) throw new Conflict();
+      await this.files.rename(legacy, backup);
+      return { migrated: items.length - missing, missing };
     });
   }
 
   add(item: Annotation) {
-    return this.change(items => {
+    return this.run(() => this.write(item.path, items => {
       if (items.some(other => other.id === item.id)) throw new Conflict();
       return [...items, item];
-    });
+    }));
   }
 
-  // 编辑期间文件可能已改名。保留最新路径，但不覆盖其他窗口对同一条批注的修改。
   revise(original: Annotation, patch: Partial<Pick<Annotation, "anchor" | "body" | "resolved">> | null) {
-    return this.change(items => {
+    return this.run(() => this.write(original.path, items => {
       const index = items.findIndex(item => item.id === original.id);
       const current = items[index];
-      if (!current || current.updatedAt !== original.updatedAt || current.body !== original.body ||
-          current.resolved !== original.resolved || JSON.stringify(current.anchor) !== JSON.stringify(original.anchor)) {
-        throw new Conflict();
-      }
+      if (!current || encode([current]) !== encode([original])) throw new Conflict();
       const next = items.slice();
       if (patch === null) next.splice(index, 1);
       else next[index] = { ...current, ...patch, updatedAt: Math.max(Date.now(), current.updatedAt + 1) };
       return next;
-    });
+    }));
   }
 
-  rename(oldPath: string, path: string) {
-    const matches = (item: Annotation) => item.path === oldPath || item.path.startsWith(oldPath + "/");
-    return this.change(items => items.map(item =>
-      matches(item) ? { ...item, path: path + item.path.slice(oldPath.length) } : item), matches);
+  rename(oldPath: string, path: string, folder = false) {
+    return this.run(async () => {
+      // 目录移动时系统已一起移动其中的 JSON。
+      if (folder) {
+        for (const [key, items] of [...this.cache]) {
+          if (!key.startsWith(oldPath + "/")) continue;
+          const dest = path + key.slice(oldPath.length);
+          this.cache.delete(key);
+          this.cache.set(dest, items.map(item => ({ ...item, path: dest })));
+        }
+        return;
+      }
+      const from = sidecar(oldPath), to = sidecar(path);
+      if (from === to) return;
+      if (await this.files.exists(from)) {
+        if (await this.files.exists(to)) throw new Error("目标批注文件已存在");
+        parse(await this.files.read(from), oldPath);
+        await this.files.rename(from, to);
+      }
+      this.cache.delete(oldPath);
+      this.cache.delete(path);
+      this.cache.set(path, await this.read(path));
+    });
   }
 }

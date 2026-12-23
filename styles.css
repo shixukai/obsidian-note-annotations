@@ -224,6 +224,11 @@
   margin-bottom: 10px;
 }
 
+.na-panel .na-relocate-hint {
+  margin: 12px 0;
+  line-height: 1.6;
+}
+
 .na-panel .na-draft textarea {
   display: block;
   width: 100%;

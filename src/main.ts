@@ -1,4 +1,4 @@
-import { MarkdownView, Notice, Plugin, type TFile } from "obsidian";
+import { MarkdownView, Notice, Plugin, TFolder, type TFile } from "obsidian";
 import type { Anchor } from "./anchor.ts";
 import { editorMarks } from "./marks.ts";
 import { capture } from "./selection.ts";
@@ -13,15 +13,14 @@ export interface Draft {
 }
 
 export default class AnnotationPlugin extends Plugin {
-  readonly store = new AnnotationStore(async () => {
-    const data: unknown = await this.loadData();
-    // Obsidian 也会为无法解析的 JSON 返回 null，不能把损坏的文件当作首次使用。
-    if (data == null) {
-      const dir = this.manifest.dir ?? this.app.vault.configDir + "/plugins/" + this.manifest.id;
-      if (await this.app.vault.adapter.exists(dir + "/data.json")) throw new InvalidData();
-    }
-    return data;
-  }, data => this.saveData(data));
+  private readonly fs = this.app.vault.adapter;
+  readonly store = new AnnotationStore({
+    exists: path => this.fs.exists(path),
+    read: path => this.fs.read(path),
+    create: (path, data) => this.app.vault.create(path, data),
+    process: (path, fn) => this.fs.process(path, fn),
+    rename: (from, to) => this.fs.rename(from, to),
+  });
   readonly drafts = new WeakMap<TFile, Draft>();
   activeId?: string;
   private readonly marks = editorMarks(
@@ -37,9 +36,14 @@ export default class AnnotationPlugin extends Plugin {
 
   async onload() {
     try {
-      await this.store.reload();
+      const dir = this.manifest.dir ?? this.app.vault.configDir + "/plugins/" + this.manifest.id;
+      const count = await this.store.migrate(dir + "/data.json");
+      if (count) {
+        const skipped = count.missing ? "另有 " + count.missing + " 条找不到原笔记，已保留在备份中。" : "";
+        new Notice("已迁移 " + count.migrated + " 条批注，旧数据已备份。" + skipped, 8000);
+      }
     } catch {
-      new Notice("无法读取批注。请检查划词批注目录里的 data.json 后重新启用插件。", 10000);
+      new Notice("旧批注迁移未完成，原数据已保留。请检查笔记路径、同名批注文件和写入权限，再重新启用插件。", 10000);
       return;
     }
     const { workspace, vault } = this.app;
@@ -69,10 +73,27 @@ export default class AnnotationPlugin extends Plugin {
       for (const panel of this.panels()) panel.sync();
     };
     this.registerEvent(workspace.on("active-leaf-change", switchNote));
-    this.registerEvent(workspace.on("file-open", switchNote));
+    const load = (file: TFile | null) => {
+      if (file?.extension.toLowerCase() === "md") {
+        void this.persist(this.store.reload(file.path), "无法读取这篇笔记的批注文件。");
+      }
+    };
+    this.registerEvent(workspace.on("file-open", file => { switchNote(); load(file); }));
+    const reloadSidecar = (path: string) => {
+      if (!path.endsWith(".annotations.json")) return;
+      const note = path.slice(0, -".annotations.json".length) + ".md";
+      load(vault.getFileByPath(note));
+    };
+    this.registerEvent(vault.on("modify", file => reloadSidecar(file.path)));
+    this.registerEvent(vault.on("create", file => {
+      if (workspace.layoutReady) reloadSidecar(file.path);
+    }));
     this.registerEvent(workspace.on("layout-change", switchNote));
     this.registerEvent(vault.on("rename", (file, oldPath) => {
-      void this.persist(this.store.rename(oldPath, file.path), "笔记已改名，但批注路径更新失败。");
+      if (file instanceof TFolder || (/\.md$/i.test(oldPath) && /\.md$/i.test(file.path))) {
+        void this.persist(this.store.rename(oldPath, file.path, file instanceof TFolder),
+          "批注文件移动失败，请检查原路径和目标路径。");
+      }
     }));
     let timer: number | undefined;
     this.registerEvent(workspace.on("editor-change", (_editor, info) => {
@@ -81,17 +102,12 @@ export default class AnnotationPlugin extends Plugin {
       timer = window.setTimeout(() => this.renderPanels(), 240);
     }));
     this.register(() => window.clearTimeout(timer));
-    workspace.onLayoutReady(() => this.refresh());
-  }
-
-  async onExternalSettingsChange() {
-    try {
-      await this.store.reload();
-    } catch {
-      new Notice("外部修改后的批注数据无法读取，已暂停保存。请检查 data.json。", 10000);
-      return;
-    }
-    this.refresh();
+    workspace.onLayoutReady(() => {
+      for (const leaf of workspace.getLeavesOfType("markdown")) {
+        if (leaf.view instanceof MarkdownView) load(leaf.view.file);
+      }
+      this.refresh();
+    });
   }
 
   current() {
@@ -162,7 +178,7 @@ export default class AnnotationPlugin extends Plugin {
         this.refresh();
         new Notice("该批注已被修改或删除。如有草稿，请先复制，再取消编辑并核对最新内容。", 7000);
       } else if (error instanceof InvalidData) {
-        new Notice("批注未保存。请先备份并检查划词批注目录里的 data.json，再重新启用插件。", 9000);
+        new Notice("批注文件缺失或格式异常。请检查笔记同目录的 .annotations.json 文件。", 9000);
       } else new Notice(failure, 7000);
       return false;
     }

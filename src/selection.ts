@@ -38,7 +38,7 @@ export async function jump(view: MarkdownView, item: Annotation) {
   }
   const pos = locate(markdown(current), item.anchor);
   if (!pos) {
-    new Notice("找不到原文，请选中对应文字并重新关联。");
+    new Notice("找不到原文，请在批注侧栏选择「重新指定批注位置」。");
     return;
   }
   const editor = current.editor;
