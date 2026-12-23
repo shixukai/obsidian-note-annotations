@@ -47,6 +47,63 @@ body button.na-selection-add.cm-tooltip:hover {
   color: var(--text-accent);
 }
 
+/* 高亮悬停预览 */
+body .cm-tooltip-hover:has(> .na-hover) {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 9px;
+  background: var(--background-primary);
+  box-shadow: var(--shadow-s);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.na-hover {
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(180px, 80vw);
+  max-width: min(340px, 80vw);
+  max-height: min(320px, 45vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 11px 14px;
+  color: var(--text-normal);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-medium);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.na-hover-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  justify-content: space-between;
+  margin-bottom: 5px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+
+.na-hover-header > span:first-child {
+  border-left: 2px solid #d99722;
+  padding-left: 7px;
+}
+
+.na-hover-thread + .na-hover-thread {
+  margin-top: 10px;
+  border-top: 1px solid var(--background-modifier-border);
+  padding-top: 10px;
+}
+
+.na-hover-reply {
+  margin-top: 7px;
+  border-left: 2px solid var(--background-modifier-border);
+  padding-left: 10px;
+  font-size: var(--font-ui-small);
+}
+
 /* 侧栏 */
 .workspace-leaf-content .view-content.na-panel {
   --na-gold: #d99722;
