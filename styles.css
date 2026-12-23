@@ -269,3 +269,49 @@
   height: 25px;
   color: var(--text-faint);
 }
+
+.na-panel button.na-batch-start {
+  margin-left: auto;
+  background: transparent;
+  box-shadow: none;
+  padding: 0 4px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.na-panel button.na-batch-start:hover {
+  color: var(--text-error);
+  background: var(--background-modifier-hover);
+}
+
+.na-panel .na-batch-bar label,
+.na-panel .na-batch-item {
+  display: flex;
+  gap: 8px;
+  cursor: pointer;
+  align-items: center;
+}
+
+.na-panel .na-batch-item {
+  align-items: flex-start;
+}
+
+.na-panel .na-batch-item input {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.na-panel .na-batch-item .na-body {
+  display: block;
+  user-select: none;
+}
+
+.na-panel .na-card:has(.na-batch-check:checked) {
+  border-color: var(--interactive-accent);
+  background: var(--background-modifier-active-hover);
+}
+
+.na-delete-path {
+  overflow-wrap: anywhere;
+  color: var(--text-muted);
+}

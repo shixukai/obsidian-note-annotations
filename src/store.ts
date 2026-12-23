@@ -93,7 +93,7 @@ export class AnnotationStore {
     return this.run(async () => { this.cache.set(path, await this.read(path)); });
   }
 
-  private async write(path: string, transform: (items: Annotation[]) => Annotation[]) {
+  private async write(path: string, transform: (items: Annotation[]) => Annotation[], requireExisting = false) {
     const file = sidecar(path);
     if (!await this.files.exists(path)) throw new Conflict();
     let next: Annotation[];
@@ -105,6 +105,7 @@ export class AnnotationStore {
       });
       next = parse(result, path);
     } else {
+      if (requireExisting) throw new Conflict();
       if (this.forPath(path).length) throw new InvalidData();
       next = transform([]);
       await this.files.create(file, encode(next));
@@ -174,6 +175,27 @@ export class AnnotationStore {
       else next[index] = { ...current, ...patch, updatedAt: Math.max(Date.now(), current.updatedAt + 1) };
       return next;
     }));
+  }
+
+  async removeMany(originals: readonly Annotation[]): Promise<void> {
+    const path = originals[0]?.path;
+    if (!path) throw new Conflict();
+    // 在进入写入队列前固定用户确认的范围和内容。
+    const snapshots = new Map<string, string>();
+    for (const item of originals) {
+      if (item.path !== path || snapshots.has(item.id)) throw new Conflict();
+      snapshots.set(item.id, encode([item]));
+    }
+    return this.run(() => this.write(path, items => {
+      const kept = items.filter(item => {
+        const expected = snapshots.get(item.id);
+        if (expected === undefined) return true;
+        if (encode([item]) !== expected) throw new Conflict();
+        return false;
+      });
+      if (items.length - kept.length !== snapshots.size) throw new Conflict();
+      return kept;
+    }, true));
   }
 
   rename(oldPath: string, path: string, folder = false) {

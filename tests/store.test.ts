@@ -10,10 +10,12 @@ function item(id: string, path = "记录/会议.md"): Annotation {
 const legacy = ".obsidian/plugins/note-annotations/data.json";
 function setup() {
   const files = new Map<string, string>([["记录/会议.md", "明天开会"], ["其他/会议.md", "明天开会"]]);
+  const processed: string[] = [];
   const store = new AnnotationStore({
     exists: async path => files.has(path),
     read: async path => files.get(path)!,
     process: async (p, fn) => {
+      processed.push(p);
       const data = fn(files.get(p)!);
       files.set(p, data);
       return data;
@@ -21,7 +23,7 @@ function setup() {
     create: async (p, text) => { assert.ok(!files.has(p)); files.set(p, text); },
     rename: async (from, to) => { assert.ok(!files.has(to)); files.set(to, files.get(from)!); files.delete(from); },
   });
-  return { files, store };
+  return { files, store, processed };
 }
 const note = "记录/会议.md", json = "记录/会议.annotations.json";
 test("旧批注按完整路径拆分，保留状态和原始备份，重启不会复活已删除记录", async () => {
@@ -112,4 +114,51 @@ test("首次写入失败时不显示未保存数据，恢复后可重试", async
   files.set(note,"明天开会");
   await store.add(item("一"));
   assert.equal(store.forPath(note).length,1);
+});
+
+test("一批只写一次，保留未选中的外部更新和其他笔记的同名批注", async () => {
+  const { files, store, processed } = setup();
+  const a = item("一"), b = item("二"), c = item("三"), other = item("一", "其他/会议.md");
+  await Promise.all([a, b, c, other].map(value => store.add(value)));
+  files.set(json, files.get(json)!.replace("补充时间", "外部修改"));
+  processed.length = 0;
+  const selection = [c, b];
+  const deletion = store.removeMany(selection);
+  selection.push(a);
+  await deletion;
+  assert.deepEqual(processed, [json]);
+  await store.reload(note);
+  assert.deepEqual(store.forPath(note), [{ ...a, body: "外部修改" }]);
+  assert.deepEqual(store.forPath(other.path), [other]);
+});
+
+test("批量删除遇到任一条变化或缺失时拒绝整批，批注文件消失后不重建", async () => {
+  const { files, store } = setup();
+  const a = item("一"), b = { ...item("二"), body: "原始内容" };
+  await store.add(a);
+  await store.add(b);
+  const changed = files.get(json)!.replace("原始内容", "外部修改");
+  files.set(json, changed);
+  await assert.rejects(store.removeMany([a, b]), Conflict);
+  assert.equal(files.get(json), changed);
+  await store.revise(store.forPath(note)[1]!, null);
+  const before = files.get(json);
+  await assert.rejects(store.removeMany([a, b]), Conflict);
+  assert.equal(files.get(json), before);
+  files.delete(json);
+  await assert.rejects(store.removeMany([a]), Conflict);
+  assert.equal(files.has(json), false);
+});
+
+test("空选区、重复 ID 和跨笔记删除在读写前被拒绝", async () => {
+  const { store, processed } = setup();
+  const a = item("一"), b = item("二");
+  await store.add(a);
+  await store.add(b);
+  processed.length = 0;
+  for (const batch of [[], [a, a], [a, { ...b, path: "其他/会议.md" }]]) {
+    await assert.rejects(store.removeMany(batch), Conflict);
+  }
+  assert.deepEqual(processed, []);
+  assert.deepEqual(store.forPath(note), [a, b]);
 });

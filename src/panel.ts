@@ -31,6 +31,7 @@ export class AnnotationPanel extends ItemView {
   private resolved = false;
   private draft?: Draft;
   private relocation?: Relocation;
+  private batch?: Map<string, Annotation>;
   private input?: HTMLTextAreaElement;
   private readonly header = this.contentEl.createDiv("na-header");
   private readonly scroller = this.contentEl.createDiv("na-scroller");
@@ -71,7 +72,10 @@ export class AnnotationPanel extends ItemView {
       this.resolved = false;
       this.scroller.scrollTop = 0;
     }
-    if (changed || draft) this.relocation = undefined;
+    if (changed || draft) {
+      this.relocation = undefined;
+      this.batch = undefined;
+    }
     this.file = file;
     this.mode = view?.getMode();
     if (changed || this.draft !== draft) {
@@ -82,6 +86,16 @@ export class AnnotationPanel extends ItemView {
     }
 
     const items = file ? this.plugin.store.forPath(file.path) : [];
+    if (this.batch) {
+      const selected = this.batch;
+      // 外部修改过的批注必须重新勾选，不能沿用旧的删除授权。
+      const matching = items.filter(item => selected.has(item.id) &&
+        JSON.stringify(selected.get(item.id)) === JSON.stringify(item));
+      if (matching.length !== selected.size) {
+        this.batch = new Map(matching.map(item => [item.id, item]));
+      }
+      if (!items.some(item => item.resolved === this.resolved)) this.batch = undefined;
+    }
     this.drawHeader(file, items);
     this.cards.clear();
     this.list.empty();
@@ -115,7 +129,12 @@ export class AnnotationPanel extends ItemView {
 
   private drawHeader(file: TFile | null, items: Annotation[]) {
     this.header.empty();
+    this.list.onchange = null;
     const row = this.header.createDiv("na-row");
+    if (this.batch && file) {
+      this.drawBatchHeader(row, file, items.filter(item => item.resolved === this.resolved), this.batch);
+      return;
+    }
     row.createEl("strong", { text: this.relocation ? RELOCATE : "批注", cls: "na-heading" });
     if (this.relocation) return;
     const add = row.createEl("button", { cls: "na-add" });
@@ -142,6 +161,63 @@ export class AnnotationPanel extends ItemView {
         this.scroller.scrollTop = 0;
       };
     }
+    if (!this.draft && items.some(item => item.resolved === this.resolved)) {
+      const start = filters.createEl("button", { cls: "na-batch-start", text: "批量删除" });
+      start.onclick = () => {
+        this.batch = new Map();
+        this.sync(true);
+      };
+    }
+  }
+
+  private drawBatchHeader(row: HTMLElement, file: TFile, visible: Annotation[], selected: Map<string, Annotation>) {
+    const path = file.path;
+    const status = this.resolved ? "已解决" : "未解决";
+    row.createEl("strong", { text: status + "批注 · " + visible.length });
+    row.createEl("button", { text: "取消", cls: "na-batch-cancel" }).onclick = () => {
+      this.batch = undefined;
+      this.sync(true);
+    };
+    const bar = this.header.createDiv("na-row na-batch-bar");
+    const label = bar.createEl("label");
+    const all = label.createEl("input", { type: "checkbox", cls: "na-batch-all" });
+    label.createSpan({ text: "全选" });
+    const remove = bar.createEl("button", { cls: "mod-warning na-batch-delete" });
+    const update = () => {
+      all.checked = selected.size === visible.length;
+      all.indeterminate = selected.size > 0 && !all.checked;
+      remove.disabled = !selected.size;
+      remove.textContent = "删除所选（" + selected.size + "）";
+    };
+    update();
+    all.onchange = () => {
+      selected.clear();
+      if (all.checked) for (const item of visible) selected.set(item.id, item);
+      for (const card of this.cards.values()) {
+        const box = card.querySelector<HTMLInputElement>(".na-batch-check");
+        if (box) box.checked = all.checked;
+      }
+      update();
+    };
+    this.list.onchange = update;
+    remove.onclick = () => {
+      const chosen = [...selected.values()];
+      if (!chosen.length) return;
+      new DeleteDialog(this.plugin, chosen, async () => {
+        if (this.batch !== selected || file.path !== path || this.plugin.current()?.file !== file ||
+            this.app.vault.getFileByPath(path) !== file || this.plugin.drafts.has(file)) {
+          new Notice("笔记或批注已变化，请重新选择。");
+          return;
+        }
+        const ok = await this.plugin.persist(this.plugin.store.removeMany(chosen), "批量删除失败，请检查批注文件后重试。");
+        if (ok) {
+          if (chosen.some(item => item.id === this.plugin.activeId)) this.plugin.select();
+          if (this.file === file) this.batch = undefined;
+          new Notice("已删除 " + chosen.length + " 条批注。");
+          this.sync(true);
+        }
+      }).open();
+    };
   }
 
   private emptyState(text: string) {
@@ -219,6 +295,7 @@ export class AnnotationPanel extends ItemView {
   }
 
   reveal(item: Annotation) {
+    this.batch = undefined;
     this.resolved = item.resolved;
     this.plugin.select(item.id);
     this.sync(true);
@@ -229,6 +306,20 @@ export class AnnotationPanel extends ItemView {
   private drawCard(file: TFile, item: Annotation, line: number | null) {
     const card = this.list.createEl("article", { cls: "na-card" });
     this.cards.set(item.id, card);
+    const selected = this.batch;
+    if (selected) {
+      const label = card.createEl("label", { cls: "na-batch-item" });
+      const box = label.createEl("input", { type: "checkbox", cls: "na-batch-check" });
+      box.checked = selected.has(item.id);
+      box.onchange = () => {
+        if (box.checked) selected.set(item.id, item);
+        else selected.delete(item.id);
+      };
+      const info = label.createSpan();
+      info.createSpan({ cls: "na-quote", text: item.anchor.quote });
+      info.createSpan({ cls: "na-body", text: item.body });
+      return;
+    }
     card.toggleClass("na-active", this.plugin.activeId === item.id);
     const row = card.createDiv("na-row");
     row.createSpan({ cls: line ? "na-line" : "na-lost", text: line ? "第 " + line + " 行" : "原文已变化" });
@@ -244,7 +335,11 @@ export class AnnotationPanel extends ItemView {
       menu.addItem(entry => entry.setTitle(RELOCATE).setIcon("link").onClick(() => this.rebind(file, item)));
       menu.addSeparator();
       menu.addItem(entry => entry.setTitle("删除批注").setIcon("trash-2").onClick(() => {
-        new DeleteDialog(this.plugin, item).open();
+        new DeleteDialog(this.plugin, [item], async () => {
+          if (await this.plugin.persist(this.plugin.store.revise(item, null)) && this.plugin.activeId === item.id) {
+            this.plugin.select();
+          }
+        }).open();
       }));
       menu.showAtMouseEvent(event);
     });
@@ -335,27 +430,30 @@ export class AnnotationPanel extends ItemView {
 }
 
 class DeleteDialog extends Modal {
-  private readonly plugin: AnnotationPlugin;
-  private readonly item: Annotation;
+  private readonly items: Annotation[];
+  private readonly confirmDeletion: () => Promise<void>;
 
-  constructor(plugin: AnnotationPlugin, item: Annotation) {
+  constructor(plugin: AnnotationPlugin, items: Annotation[], confirmDeletion: () => Promise<void>) {
     super(plugin.app);
-    this.plugin = plugin;
-    this.item = item;
+    this.items = items;
+    this.confirmDeletion = confirmDeletion;
   }
 
   onOpen() {
-    this.setTitle("删除这条批注？");
-    this.contentEl.createDiv({ cls: "na-delete-body", text: this.item.body });
+    const first = this.items[0]!;
+    this.setTitle("删除 " + this.items.length + " 条批注？");
+    this.contentEl.createEl("p", { text: first.path, cls: "na-delete-path" });
+    this.contentEl.createDiv({ cls: "na-delete-body", text: this.items.map(item => item.body).join("\n\n") });
+    this.contentEl.createEl("p", { text: "删除后无法撤销。笔记正文会保留。" });
     const row = this.contentEl.createDiv("modal-button-container");
-    row.createEl("button", { text: "取消" }).onclick = () => this.close();
+    const cancel = row.createEl("button", { text: "取消" });
+    cancel.onclick = () => this.close();
     const remove = row.createEl("button", { cls: "mod-warning", text: "删除批注" });
     remove.onclick = async () => {
-      remove.disabled = true;
-      if (await this.plugin.persist(this.plugin.store.revise(this.item, null))) {
-        if (this.plugin.activeId === this.item.id) this.plugin.select();
-        this.close();
-      } else remove.disabled = false;
+      remove.disabled = cancel.disabled = true;
+      await this.confirmDeletion();
+      this.close();
     };
+    cancel.focus();
   }
 }

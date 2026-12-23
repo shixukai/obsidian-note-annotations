@@ -6,7 +6,7 @@
 
 ## 1. 安装
 
-1. 下载并解压 [划词批注 1.1.0 安装包](https://github.com/shixukai/obsidian-note-annotations/releases/download/1.1.0/note-annotations-1.1.0.zip)。如果你从源码构建，可以使用 `dist/note-annotations` 文件夹。
+1. 下载并解压 [划词批注 1.2.0 安装包](https://github.com/shixukai/obsidian-note-annotations/releases/download/1.2.0/note-annotations-1.2.0.zip)。如果你从源码构建，可以使用 `dist/note-annotations` 文件夹。
 2. 在 Obsidian「设置 → 第三方插件」里打开插件文件夹。使用默认配置时，它位于当前库的 `.obsidian/plugins/`。在 macOS 访达中可按 `⌘ ⇧ .` 显示隐藏目录。
 3. 将整个 `note-annotations` 文件夹复制进去，确认 `main.js`、`manifest.json` 和 `styles.css` 直接位于 `plugins/note-annotations/` 下。
 4. 重新加载 Obsidian，在「设置 → 第三方插件」中启用「划词批注」。首次使用第三方插件时，按 [Obsidian 的说明](https://obsidian.md/help/community-plugins) 开启第三方插件。
@@ -23,9 +23,10 @@
 | 定位 | 点击高亮或批注卡片。阅读视图下点击卡片会切换到编辑模式并选中原文。 |
 | 解决和重开 | 点卡片右上角的对勾，正文高亮随之收起。在「已解决」里点回转箭头可重新打开。 |
 | 修改或删除 | 点卡片上的「…」，选择「编辑批注」或「删除批注」。删除前会提示确认。 |
+| 批量删除 | 选择「未解决」或「已解决」，点击「批量删除」，勾选批注或全选当前列表。点击「删除所选」，核对笔记路径、数量和内容后确认。切换笔记会退出多选。删除无法撤销。 |
 | 重新指定批注位置 | 在「…」菜单或「原文已变化」下点击「重新指定批注位置」，再在当前笔记中选中新原文，点击「确认位置」。点击「取消」或切换笔记会保留原位置。 |
 
-[查看批注列表](images/sidebar.png) · [查看深色模式下模拟写入失败的提示](images/dark.png)
+[查看批量删除界面](images/batch.png) · [查看批注列表](images/sidebar.png) · [查看深色模式下模拟写入失败的提示](images/dark.png)
 
 ## 3. 数据与使用范围
 
@@ -47,4 +48,4 @@ npm run build
 
 构建输出到 `dist/note-annotations/`。运行时使用 Obsidian 提供的编辑器模块，无须在笔记库中安装 Node.js 依赖。
 
-已在 macOS 的 Obsidian 1.16.2 独立测试库中验证自动迁移、重新指定位置、重载去重、笔记改名、另一篇笔记首次保存批注和正文完整性。移动端、其他版本及第三方主题兼容性待验证。
+已在 macOS 的 Obsidian 1.16.2 独立测试库中验证批量选择、取消、部分删除、跨笔记隔离、自动迁移、重新指定位置、重载去重、笔记改名、另一篇笔记首次保存批注和正文完整性。移动端、其他版本及第三方主题兼容性待验证。
