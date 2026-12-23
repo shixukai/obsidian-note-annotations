@@ -58,8 +58,10 @@ export class AnnotationPanel extends ItemView {
     // 只在当前批注输入框内抢先处理，避免编辑器的同名快捷键改动正文。
     this.registerDomEvent(this.contentEl.win, "keydown", event => {
       cancelJump();
-      if (event.target !== this.input || event.isComposing || event.altKey || event.shiftKey) return;
-      const submit = (event.metaKey || event.ctrlKey) && event.key === "Enter";
+      if (event.target !== this.input || !this.draft || event.altKey || event.shiftKey) return;
+      // 部分输入法在确认候选词时只报告键码 229。
+      if (event.isComposing || event.keyCode === 229) return;
+      const submit = event.key === "Enter" && (!this.draft.original || event.metaKey || event.ctrlKey);
       if (!submit && event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
@@ -275,7 +277,7 @@ export class AnnotationPanel extends ItemView {
     const actions = block.createDiv("na-actions");
     const cancel = actions.createEl("button", { text: "取消", cls: "mod-muted" });
     const save = actions.createEl("button", { text: draft.reply && !draft.reply.editing ? "添加回复" : "保存", cls: "mod-cta" });
-    setTooltip(save, "⌘ / Ctrl + Enter");
+    setTooltip(save, draft.original ? "⌘ / Ctrl + Enter" : "Enter 提交，Shift + Enter 换行");
     const update = () => {
       cancel.disabled = input.disabled = draft.busy;
       save.disabled = draft.busy || !draft.text.trim();
