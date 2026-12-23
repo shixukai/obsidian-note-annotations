@@ -3,7 +3,7 @@ import { locate, type Anchor } from "./anchor.ts";
 import { capture, jump, markdown } from "./selection.ts";
 import type AnnotationPlugin from "./main.ts";
 import type { Draft } from "./main.ts";
-import type { Annotation } from "./store.ts";
+import type { Annotation, Reply } from "./store.ts";
 
 export const PANEL = "note-annotations-panel";
 const RELOCATE = "重新指定批注位置";
@@ -227,13 +227,18 @@ export class AnnotationPanel extends ItemView {
   }
 
   compose(file: TFile, anchor: Anchor, original?: Annotation) {
+    this.beginDraft(file, { anchor, original, text: original?.body ?? "", busy: false });
+  }
+
+  private beginDraft(file: TFile, next: Draft) {
+    if (this.plugin.current()?.file !== file) return;
     const draft = this.plugin.drafts.get(file);
-    if (draft && (draft.busy || draft.text.trim()) && (!original || draft.original?.id !== original.id)) {
-      new Notice("请先保存或取消正在编辑的批注。");
-    } else if (!draft || !original || draft.original?.id !== original.id) {
-      this.plugin.drafts.set(file, { anchor, original, text: original?.body ?? "", busy: false });
-      this.resolved = original?.resolved ?? false;
-      this.plugin.select(original?.id);
+    if (draft && (draft.busy || draft.text.trim())) {
+      new Notice("请先保存或取消正在编辑的内容。");
+    } else {
+      this.plugin.drafts.set(file, next);
+      this.resolved = next.original?.resolved ?? false;
+      this.plugin.select(next.original?.id);
     }
     this.sync(true);
     this.scroller.scrollTop = 0;
@@ -242,16 +247,28 @@ export class AnnotationPanel extends ItemView {
 
   private drawForm(file: TFile, draft: Draft) {
     const block = this.form.createDiv("na-draft");
-    const title = draft.original ? "编辑批注" : "新建批注";
+    const title = draft.reply ? (draft.reply.editing ? "编辑回复" : "回复批注") :
+      (draft.original ? "编辑批注" : "新建批注");
     block.createDiv({ cls: "na-form-label", text: title });
     block.createDiv({ cls: "na-quote", text: draft.anchor.quote });
+    if (draft.reply) {
+      const context = block.createDiv("na-reply-context");
+      context.createDiv({ cls: "na-body", text: draft.original.body });
+      if (!draft.reply.editing) {
+        for (const previous of draft.original.replies ?? []) {
+          context.createDiv({ cls: "na-reply-body", text: previous.body });
+        }
+        context.scrollTop = context.scrollHeight;
+      }
+    }
     const input = this.input = block.createEl("textarea", {
-      placeholder: "写下批注…", attr: { rows: "4", "aria-label": "批注内容" },
+      placeholder: draft.reply ? "写下回复…" : "写下批注…",
+      attr: { rows: draft.reply ? "3" : "4", "aria-label": draft.reply ? "回复内容" : "批注内容" },
     });
     input.value = draft.text;
     const actions = block.createDiv("na-actions");
     const cancel = actions.createEl("button", { text: "取消", cls: "mod-muted" });
-    const save = actions.createEl("button", { text: "保存", cls: "mod-cta" });
+    const save = actions.createEl("button", { text: draft.reply && !draft.reply.editing ? "添加回复" : "保存", cls: "mod-cta" });
     setTooltip(save, "⌘ / Ctrl + Enter");
     const update = () => {
       cancel.disabled = input.disabled = draft.busy;
@@ -279,11 +296,25 @@ export class AnnotationPanel extends ItemView {
         body, resolved: false, createdAt: now, updatedAt: now,
       };
       const store = this.plugin.store;
-      const ok = await this.plugin.persist(draft.original ? store.revise({ ...item, path: file.path }, { body }) : store.add(item));
+      const current = { ...item, path: file.path };
+      let write: Promise<void>;
+      if (draft.reply) {
+        write = draft.reply.editing
+          ? store.reviseReply(current, draft.reply.editing, body)
+          : store.addReply(current, { id: crypto.randomUUID(), body, createdAt: now, updatedAt: now });
+      } else {
+        write = draft.original ? store.revise(current, { body }) : store.add(item);
+      }
+      const ok = await this.plugin.persist(write);
       draft.busy = false;
       if (ok) {
         this.plugin.drafts.delete(file);
-        if (this.plugin.current()?.file === file) this.reveal(item);
+        if (this.plugin.current()?.file === file) {
+          this.reveal(current);
+          if (draft.reply && !draft.reply.editing) {
+            this.cards.get(item.id)?.querySelector(".na-reply:last-of-type")?.scrollIntoView({ block: "nearest" });
+          }
+        }
       } else {
         if (this.file === file) {
           this.draft = undefined;
@@ -318,12 +349,16 @@ export class AnnotationPanel extends ItemView {
       const info = label.createSpan();
       info.createSpan({ cls: "na-quote", text: item.anchor.quote });
       info.createSpan({ cls: "na-body", text: item.body });
+      if (item.replies?.length) info.createSpan({ cls: "na-reply-count", text: item.replies.length + " 条回复" });
       return;
     }
     card.toggleClass("na-active", this.plugin.activeId === item.id);
     const row = card.createDiv("na-row");
     row.createSpan({ cls: line ? "na-line" : "na-lost", text: line ? "第 " + line + " 行" : "原文已变化" });
     row.createSpan({ cls: "na-date", text: dateFormat.format(item.updatedAt) });
+    iconButton(row, "回复", "reply", () => this.beginDraft(file, {
+      original: item, anchor: item.anchor, reply: {}, text: "", busy: false,
+    })).addClass("na-reply-add");
     iconButton(row, item.resolved ? "重新打开" : "标记为已解决", item.resolved ? "rotate-ccw" : "check", async () => {
       if (await this.plugin.persist(this.plugin.store.revise(item, { resolved: !item.resolved }))) {
         if (this.plugin.activeId === item.id) this.plugin.select();
@@ -347,6 +382,7 @@ export class AnnotationPanel extends ItemView {
     const content = card.createDiv("na-content");
     content.createDiv({ cls: "na-quote", text: item.anchor.quote });
     content.createDiv({ cls: "na-body", text: item.body });
+    this.drawReplies(card, file, item);
     if (line === null) {
       const rebind = card.createEl("button", { cls: "na-rebind", text: RELOCATE });
       rebind.onclick = () => this.rebind(file, item);
@@ -369,6 +405,31 @@ export class AnnotationPanel extends ItemView {
         content.click();
       }
     };
+  }
+
+  private drawReplies(card: HTMLElement, file: TFile, item: Annotation) {
+    if (item.replies?.length) {
+      const thread = card.createDiv("na-thread");
+      for (const reply of item.replies) {
+        const entry = thread.createDiv("na-reply");
+        const row = entry.createDiv("na-row");
+        row.createSpan({ cls: "na-date", text: dateFormat.format(reply.createdAt) +
+          (reply.updatedAt > reply.createdAt ? " · 已编辑" : "") });
+        iconButton(row, "编辑回复", "pencil", () => this.beginDraft(file, {
+          original: item, anchor: item.anchor, reply: { editing: reply }, text: reply.body, busy: false,
+        }));
+        iconButton(row, "删除回复", "trash-2", () => {
+          new DeleteDialog(this.plugin, [item], async () => {
+            if (file.path !== item.path || this.app.vault.getFileByPath(item.path) !== file) {
+              new Notice("原笔记已移动或删除，请重新打开笔记。");
+              return;
+            }
+            await this.plugin.persist(this.plugin.store.reviseReply(item, reply, null));
+          }, reply).open();
+        });
+        entry.createDiv({ cls: "na-reply-body", text: reply.body });
+      }
+    }
   }
 
   private rebind(file: TFile, item: Annotation) {
@@ -433,22 +494,28 @@ class DeleteDialog extends Modal {
   private readonly items: Annotation[];
   private readonly confirmDeletion: () => Promise<void>;
 
-  constructor(plugin: AnnotationPlugin, items: Annotation[], confirmDeletion: () => Promise<void>) {
+  private readonly reply?: Reply;
+
+  constructor(plugin: AnnotationPlugin, items: Annotation[], confirmDeletion: () => Promise<void>, reply?: Reply) {
     super(plugin.app);
     this.items = items;
+    this.reply = reply;
     this.confirmDeletion = confirmDeletion;
   }
 
   onOpen() {
     const first = this.items[0]!;
-    this.setTitle("删除 " + this.items.length + " 条批注？");
+    this.setTitle(this.reply ? "删除这条回复？" : "删除 " + this.items.length + " 条批注？");
     this.contentEl.createEl("p", { text: first.path, cls: "na-delete-path" });
-    this.contentEl.createDiv({ cls: "na-delete-body", text: this.items.map(item => item.body).join("\n\n") });
-    this.contentEl.createEl("p", { text: "删除后无法撤销。笔记正文会保留。" });
+    this.contentEl.createDiv({ cls: "na-delete-body", text: this.reply?.body ?? this.items.map(item => item.body).join("\n\n") });
+    const count = this.items.reduce((sum, item) => sum + (item.replies?.length ?? 0), 0);
+    const warning = this.reply ? "原批注和其他回复会保留。" :
+      (count ? "同时删除 " + count + " 条回复。笔记正文会保留。" : "笔记正文会保留。");
+    this.contentEl.createEl("p", { text: warning + "删除后无法撤销。" });
     const row = this.contentEl.createDiv("modal-button-container");
     const cancel = row.createEl("button", { text: "取消" });
     cancel.onclick = () => this.close();
-    const remove = row.createEl("button", { cls: "mod-warning", text: "删除批注" });
+    const remove = row.createEl("button", { cls: "mod-warning", text: this.reply ? "删除回复" : "删除批注" });
     remove.onclick = async () => {
       remove.disabled = cancel.disabled = true;
       await this.confirmDeletion();

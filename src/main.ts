@@ -2,15 +2,17 @@ import { MarkdownView, Notice, Plugin, TFolder, type TFile } from "obsidian";
 import type { Anchor } from "./anchor.ts";
 import { editorMarks } from "./marks.ts";
 import { capture } from "./selection.ts";
-import { AnnotationStore, Conflict, InvalidData, type Annotation } from "./store.ts";
+import { AnnotationStore, Conflict, InvalidData, type Annotation, type Reply } from "./store.ts";
 import { AnnotationPanel, PANEL } from "./panel.ts";
 
-export interface Draft {
+export type Draft = {
   anchor: Anchor;
-  original?: Annotation;
   text: string;
   busy: boolean;
-}
+} & (
+  | { original?: Annotation; reply?: never }
+  | { original: Annotation; reply: { editing?: Reply } }
+);
 
 export default class AnnotationPlugin extends Plugin {
   private readonly fs = this.app.vault.adapter;

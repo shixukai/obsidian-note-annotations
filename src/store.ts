@@ -1,5 +1,12 @@
 import type { Anchor } from "./anchor.ts";
 
+export interface Reply {
+  id: string;
+  body: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Annotation {
   id: string;
   path: string;
@@ -8,6 +15,7 @@ export interface Annotation {
   resolved: boolean;
   createdAt: number;
   updatedAt: number;
+  replies?: Reply[];
 }
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -22,12 +30,19 @@ function natural(n: unknown): n is number {
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
 }
 
+function validMessage(value: unknown): value is Reply {
+  return object(value) && nonempty(value.id) && nonempty(value.body) &&
+    natural(value.createdAt) && value.createdAt < 8.64e15 &&
+    natural(value.updatedAt) && value.updatedAt < 8.64e15;
+}
+
 function validItem(item: unknown): item is Annotation {
   if (!object(item) || !object(item.anchor)) return false;
   const a = item.anchor;
-  return nonempty(item.id) && nonempty(item.path) && nonempty(item.body) &&
-    typeof item.resolved === "boolean" && natural(item.createdAt) && item.createdAt < 8.64e15 &&
-    natural(item.updatedAt) && item.updatedAt < 8.64e15 &&
+  const replies = item.replies;
+  if (replies !== undefined && (!Array.isArray(replies) || !replies.every(validMessage) ||
+      new Set(replies.map(reply => reply.id)).size !== replies.length)) return false;
+  return validMessage(item) && nonempty(item.path) && typeof item.resolved === "boolean" &&
     natural(a.start) && nonempty(a.quote) && typeof a.prefix === "string" &&
     typeof a.suffix === "string" && natural(a.occurrences) && natural(a.ordinal) && a.ordinal < a.occurrences;
 }
@@ -160,21 +175,56 @@ export class AnnotationStore {
 
   add(item: Annotation) {
     return this.run(() => this.write(item.path, items => {
+      if (!validItem(item)) throw new InvalidData();
       if (items.some(other => other.id === item.id)) throw new Conflict();
       return [...items, item];
     }));
   }
 
-  revise(original: Annotation, patch: Partial<Pick<Annotation, "anchor" | "body" | "resolved">> | null) {
-    return this.run(() => this.write(original.path, items => {
-      const index = items.findIndex(item => item.id === original.id);
+  private change(original: Annotation, update: (item: Annotation) => Annotation | null) {
+    // 回复不改变父批注的时间。比较整条批注和回复，避免覆盖另一窗口的更新。
+    const { path, id } = original;
+    const snapshot = encode([original]);
+    return this.run(() => this.write(path, items => {
+      const index = items.findIndex(item => item.id === id);
       const current = items[index];
-      if (!current || encode([current]) !== encode([original])) throw new Conflict();
+      if (!current || encode([current]) !== snapshot) throw new Conflict();
+      const revised = update(current);
       const next = items.slice();
-      if (patch === null) next.splice(index, 1);
-      else next[index] = { ...current, ...patch, updatedAt: Math.max(Date.now(), current.updatedAt + 1) };
+      if (revised === null) next.splice(index, 1);
+      else {
+        if (!validItem(revised)) throw new InvalidData();
+        next[index] = revised;
+      }
       return next;
-    }));
+    }, true));
+  }
+
+  revise(original: Annotation, patch: Partial<Pick<Annotation, "anchor" | "body" | "resolved">> | null) {
+    return this.change(original, current => patch === null ? null :
+      { ...current, ...patch, updatedAt: Math.max(Date.now(), current.updatedAt + 1) });
+  }
+
+  addReply(original: Annotation, reply: Reply): Promise<void> {
+    const entry = { ...reply };
+    return this.change(original, current => {
+      const replies = current.replies ?? [];
+      if (replies.some(other => other.id === entry.id)) throw new Conflict();
+      return { ...current, replies: [...replies, entry] };
+    });
+  }
+
+  reviseReply(original: Annotation, reply: Reply, body: string | null): Promise<void> {
+    const expected = { ...reply };
+    return this.change(original, current => {
+      const replies = current.replies?.slice() ?? [];
+      const index = replies.findIndex(other => other.id === expected.id);
+      const old = replies[index];
+      if (!old || JSON.stringify(old) !== JSON.stringify(expected)) throw new Conflict();
+      if (body === null) replies.splice(index, 1);
+      else replies[index] = { ...old, body, updatedAt: Math.max(Date.now(), old.updatedAt + 1) };
+      return { ...current, replies };
+    });
   }
 
   async removeMany(originals: readonly Annotation[]): Promise<void> {

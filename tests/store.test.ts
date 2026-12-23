@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { AnnotationStore, Conflict, type Annotation } from "../src/store.ts";
+import { AnnotationStore, Conflict, InvalidData, type Annotation, type Reply } from "../src/store.ts";
 import { createAnchor } from "../src/anchor.ts";
 
 function item(id: string, path = "记录/会议.md"): Annotation {
@@ -161,4 +161,67 @@ test("空选区、重复 ID 和跨笔记删除在读写前被拒绝", async () =
   }
   assert.deepEqual(processed, []);
   assert.deepEqual(store.forPath(note), [a, b]);
+});
+
+const first: Reply = { id: "r1", body: "上午十点", createdAt: 2, updatedAt: 2 };
+const second: Reply = { id: "r2", body: "我会参加。", createdAt: 3, updatedAt: 3 };
+
+test("旧版批注能追加回复，修改和删除仅影响指定回复，父批注时间不变", async () => {
+  const { files, store } = setup();
+  const a = item("一");
+  await store.add(a);
+  await store.reload(note);
+  const current = () => store.forPath(note)[0]!;
+  assert.equal(current().replies, undefined);
+  await store.addReply(current(), first);
+  await store.addReply(current(), second);
+  assert.deepEqual(current(), { ...a, replies: [first, second] });
+  await store.reviseReply(current(), first, "改为下午两点");
+  const edited = current().replies![0]!;
+  assert.ok(edited.updatedAt > first.updatedAt);
+  assert.deepEqual(edited, { ...first, body: "改为下午两点", updatedAt: edited.updatedAt });
+  await store.reviseReply(current(), second, null);
+  await store.reload(note);
+  assert.deepEqual(current(), { ...a, replies: [edited] });
+  assert.equal(JSON.parse(files.get(json)!).version, 2);
+  await store.reviseReply(current(), edited, null);
+  assert.deepEqual(current(), { ...a, replies: [] });
+});
+
+test("回复并发更新后，旧快照不能覆盖讨论或删除整条批注", async () => {
+  const { files, store } = setup();
+  const a = item("一");
+  await store.add(a);
+  const added = store.addReply(a, first);
+  const concurrent = store.addReply(a, second);
+  await added;
+  await assert.rejects(concurrent, Conflict);
+  await assert.rejects(store.revise(a, null), Conflict);
+  await assert.rejects(store.removeMany([a]), Conflict);
+  const before = store.forPath(note)[0]!;
+  const changed = files.get(json)!.replace(first.body, "外部修改");
+  files.set(json, changed);
+  await assert.rejects(store.reviseReply(before, first, "我的修改"), Conflict);
+  const latest = store.forPath(note)[0]!;
+  await assert.rejects(store.reviseReply(latest, first, null), Conflict);
+  await assert.rejects(store.reviseReply(latest, second, "不存在"), Conflict);
+  assert.equal(files.get(json), changed);
+});
+
+test("拒绝空白回复、重复标识和损坏的回复数据，保留原文件", async () => {
+  const { files, store } = setup();
+  const a = { ...item("一"), replies: [first] };
+  await store.add(a);
+  const before = files.get(json);
+  await assert.rejects(store.addReply(a, first), Conflict);
+  await assert.rejects(store.addReply(a, { ...second, body: "  " }), InvalidData);
+  await assert.rejects(store.reviseReply(a, first, "\n"), InvalidData);
+  assert.equal(files.get(json), before);
+  for (const replies of [null, {}, [first, first], [{ ...first, id: "" }], [{ ...first, updatedAt: -1 }]]) {
+    const raw = JSON.stringify({ version: 2, items: [{ ...a, replies }] });
+    files.set(json, raw);
+    await assert.rejects(store.reload(note), InvalidData);
+    await assert.rejects(store.addReply(a, second), InvalidData);
+    assert.equal(files.get(json), raw);
+  }
 });

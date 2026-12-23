@@ -315,3 +315,47 @@
   overflow-wrap: anywhere;
   color: var(--text-muted);
 }
+
+.na-panel .na-thread {
+  margin: 12px 0 0 4px;
+  border-inline-start: 2px solid var(--background-modifier-border);
+  padding-inline-start: 12px;
+}
+
+.na-panel .na-reply + .na-reply {
+  margin-top: 12px;
+}
+
+.na-panel .na-reply .na-row {
+  margin-bottom: 2px;
+}
+
+.na-panel .na-reply .na-date {
+  margin-left: 0;
+}
+
+.na-panel .na-reply-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  font-size: var(--font-ui-medium);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.na-panel .na-reply-context {
+  overflow-y: auto;
+  max-height: 24vh;
+}
+
+.na-panel .na-reply-context .na-reply-body {
+  margin-top: 8px;
+  border-inline-start: 2px solid var(--background-modifier-border);
+  padding-inline-start: 10px;
+}
+
+.na-panel .na-reply-count {
+  display: block;
+  margin-top: 6px;
+  color: var(--text-muted);
+}
