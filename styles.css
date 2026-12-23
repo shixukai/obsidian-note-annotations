@@ -1,0 +1,266 @@
+/* 编辑器 */
+.markdown-source-view .na-mark {
+  background-color: rgba(244, 189, 55, 0.22);
+  box-shadow: inset 0 -1.5px rgba(201, 134, 0, 0.7);
+  border-radius: 2px;
+  cursor: pointer;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.markdown-source-view .na-mark:hover,
+.markdown-source-view .na-mark.na-mark-active {
+  background-color: rgba(249, 186, 35, 0.42);
+  box-shadow: inset 0 -2px #cd8700;
+}
+
+.theme-dark .markdown-source-view .na-mark.na-mark-active {
+  background-color: rgba(247, 183, 38, 0.35);
+  box-shadow: inset 0 -2px #efb54d;
+}
+
+.markdown-source-view .na-mark.na-pending {
+  cursor: text;
+  background-color: rgba(244, 189, 55, 0.26);
+  box-shadow: none;
+  border-bottom: 2px dashed var(--text-warning, #cd8700);
+}
+
+/* 侧栏 */
+.workspace-leaf-content .view-content.na-panel {
+  --na-gold: #d99722;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
+}
+
+.na-panel .na-header {
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding: 12px 14px 0;
+}
+
+.na-panel .na-row,
+.na-panel .na-add,
+.na-panel .na-filters,
+.na-panel .na-filter,
+.na-panel .na-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.na-panel .na-header > .na-row {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.na-panel .na-heading {
+  font-weight: var(--font-semibold);
+  font-size: var(--font-ui-large);
+}
+
+.na-panel button.na-add {
+  height: 28px;
+  padding: 0 9px;
+  font-size: var(--font-ui-small);
+}
+
+.na-panel .na-add svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+
+.na-panel .na-filters {
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.na-panel button.na-filter {
+  height: 34px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  padding: 0 1px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.na-panel .na-filter:hover,
+.na-panel .na-filter[aria-pressed="true"] {
+  color: var(--text-normal);
+}
+
+.na-panel .na-filter[aria-pressed="true"] {
+  font-weight: var(--font-semibold);
+  border-bottom-color: var(--interactive-accent);
+}
+
+.na-panel .na-count {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.na-panel .na-scroller {
+  flex: 1;
+  overflow: auto;
+  padding: 12px;
+  min-height: 0;
+  scroll-padding: 12px;
+}
+
+.na-panel .na-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.na-panel .na-card,
+.na-panel .na-draft {
+  padding: 10px 12px 13px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  overflow-wrap: anywhere;
+}
+
+.na-panel .na-card:hover {
+  border-color: var(--background-modifier-border-hover);
+}
+
+.na-panel .na-card.na-active {
+  border-color: var(--na-gold);
+  box-shadow: inset 2px 0 var(--na-gold);
+}
+
+.na-panel .na-card .na-row {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  margin: -2px -5px 8px 0;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+
+.na-panel .na-line {
+  color: var(--text-muted);
+}
+
+.na-panel .na-lost {
+  color: var(--text-warning, var(--text-error));
+}
+
+.na-panel .na-date {
+  margin-right: auto;
+  margin-left: 5px;
+  color: var(--text-muted);
+}
+
+.na-panel button.na-icon {
+  --icon-size: 15px;
+  color: var(--text-muted);
+  box-shadow: none;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+}
+
+.na-panel .na-content[role="button"] {
+  cursor: pointer;
+  border-radius: var(--radius-s);
+}
+
+.na-panel .na-content:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 3px;
+}
+
+.na-panel .na-quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  border-left: 2px solid var(--na-gold);
+  padding-left: 9px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.na-panel .na-body,
+.na-delete-body {
+  white-space: pre-wrap;
+  line-height: 1.6;
+  font-size: var(--font-ui-medium);
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.na-panel .na-body,
+.na-panel button.na-rebind {
+  margin-top: 10px;
+}
+
+.na-delete-body {
+  max-height: 35vh;
+  overflow: auto;
+}
+
+.na-panel .na-draft {
+  margin-bottom: 12px;
+  padding: 12px;
+  border-color: var(--interactive-accent);
+}
+
+.na-panel .na-form-label {
+  font-weight: var(--font-semibold);
+  margin-bottom: 10px;
+}
+
+.na-panel .na-draft textarea {
+  display: block;
+  width: 100%;
+  min-height: 84px;
+  max-height: 40vh;
+  margin: 12px 0;
+  line-height: 1.6;
+  resize: vertical;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-medium);
+  padding: 8px 10px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.na-panel .na-actions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.na-panel .na-actions button {
+  min-width: 58px;
+}
+
+.na-panel .na-empty {
+  display: grid;
+  justify-items: center;
+  margin: 28px auto 0;
+  max-width: 16em;
+  gap: 10px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.na-panel .na-empty svg {
+  width: 25px;
+  height: 25px;
+  color: var(--text-faint);
+}
