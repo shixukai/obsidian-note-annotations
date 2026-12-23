@@ -16,6 +16,10 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
 });
 
+function submitOnEnter(draft: Draft) {
+  return draft.reply ? !draft.reply.editing : !draft.original;
+}
+
 function iconButton(parent: HTMLElement, name: string, icon: string, run: (event: MouseEvent) => void) {
   const el = parent.createEl("button", { cls: "clickable-icon na-icon", attr: { "aria-label": name } });
   setIcon(el, icon);
@@ -61,7 +65,7 @@ export class AnnotationPanel extends ItemView {
       if (event.target !== this.input || !this.draft || event.altKey || event.shiftKey) return;
       // 部分输入法在确认候选词时只报告键码 229。
       if (event.isComposing || event.keyCode === 229) return;
-      const submit = event.key === "Enter" && (!this.draft.original || event.metaKey || event.ctrlKey);
+      const submit = event.key === "Enter" && (submitOnEnter(this.draft) || event.metaKey || event.ctrlKey);
       if (!submit && event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
@@ -277,7 +281,7 @@ export class AnnotationPanel extends ItemView {
     const actions = block.createDiv("na-actions");
     const cancel = actions.createEl("button", { text: "取消", cls: "mod-muted" });
     const save = actions.createEl("button", { text: draft.reply && !draft.reply.editing ? "添加回复" : "保存", cls: "mod-cta" });
-    setTooltip(save, draft.original ? "⌘ / Ctrl + Enter" : "Enter 提交，Shift + Enter 换行");
+    setTooltip(save, submitOnEnter(draft) ? "Enter 提交，Shift + Enter 换行" : "⌘ / Ctrl + Enter");
     const update = () => {
       cancel.disabled = input.disabled = draft.busy;
       save.disabled = draft.busy || !draft.text.trim();
